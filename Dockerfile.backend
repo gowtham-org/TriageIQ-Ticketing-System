@@ -1,0 +1,42 @@
+# ── Dockerfile.backend ────────────────────────────────────────────────────────
+# What this does:
+# - Starts from Python 3.11 slim image (small base)
+# - Installs all ML dependencies (takes ~5 min first time)
+# - Copies your trained models + ChromaDB store into the image
+# - Copies the scripts so you can run training inside the container too
+# - Starts FastAPI with uvicorn on port 8000
+#
+# NOTE: You MUST run steps 1-4 (data prep + training) BEFORE building this
+# so that models/saved/ and chroma_store/ exist to copy in.
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install system deps needed by some Python packages
+RUN apt-get update && apt-get install -y \
+    gcc g++ git curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy and install requirements first (Docker layer caching —
+# if requirements don't change, this layer is reused = faster rebuilds)
+COPY backend/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy trained models and ChromaDB store
+COPY models/saved/ /app/models/saved/
+COPY chroma_store/ /app/chroma_store/
+
+# Copy backend source
+COPY backend/ /app/
+
+# Copy data (for inbox_data.csv access)
+COPY data/ /app/data/
+
+ENV PYTHONUNBUFFERED=1
+ENV GROQ_API_KEY=""
+ENV DATA_DIR="/app/data"
+
+EXPOSE 8000
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

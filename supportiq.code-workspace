@@ -1,0 +1,111 @@
+{
+  "folders": [
+    {
+      "name": "SupportIQ",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "python.defaultInterpreterPath": "/usr/bin/python3",
+    "python.formatting.provider": "black",
+    "editor.formatOnSave": true,
+    "editor.rulers": [100],
+    "files.exclude": {
+      "**/__pycache__": true,
+      "**/*.pyc": true,
+      "**/chroma_store": false
+    },
+    "docker.showStartPage": false,
+    "terminal.integrated.defaultProfile.linux": "bash",
+    "python.analysis.extraPaths": ["./backend", "./scripts"]
+  },
+  "extensions": {
+    "recommendations": [
+      "ms-python.python",
+      "ms-python.black-formatter",
+      "ms-azuretools.vscode-docker",
+      "ms-kubernetes-tools.vscode-kubernetes-tools",
+      "ms-toolsai.jupyter",
+      "charliermarsh.ruff",
+      "rangav.vscode-thunder-client",
+      "humao.rest-client"
+    ]
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Step 1: Prepare Data",
+        "type": "shell",
+        "command": "python scripts/01_prepare_data.py",
+        "group": "build",
+        "presentation": { "reveal": "always", "panel": "new" }
+      },
+      {
+        "label": "Step 2: Setup ChromaDB",
+        "type": "shell",
+        "command": "python scripts/02_setup_chroma.py",
+        "group": "build",
+        "presentation": { "reveal": "always", "panel": "new" }
+      },
+      {
+        "label": "Step 3: Train BERT Classifier",
+        "type": "shell",
+        "command": "python scripts/03_train_classifier.py",
+        "group": "build",
+        "presentation": { "reveal": "always", "panel": "new" }
+      },
+      {
+        "label": "Step 4: Train XGBoost Models",
+        "type": "shell",
+        "command": "python scripts/04_train_priority.py",
+        "group": "build",
+        "presentation": { "reveal": "always", "panel": "new" }
+      },
+      {
+        "label": "Run Backend (local)",
+        "type": "shell",
+        "command": "cd backend && uvicorn main:app --reload --port 8000",
+        "group": "test",
+        "presentation": { "reveal": "always", "panel": "new" }
+      },
+      {
+        "label": "Run Frontend (local)",
+        "type": "shell",
+        "command": "cd frontend && streamlit run app.py",
+        "group": "test",
+        "presentation": { "reveal": "always", "panel": "new" }
+      },
+      {
+        "label": "Docker: Build + Run",
+        "type": "shell",
+        "command": "docker-compose up --build",
+        "group": "test",
+        "presentation": { "reveal": "always", "panel": "new" }
+      },
+      {
+        "label": "k3d: Deploy to cluster",
+        "type": "shell",
+        "command": "bash deploy_k3d.sh",
+        "group": "test",
+        "presentation": { "reveal": "always", "panel": "new" }
+      }
+    ]
+  },
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "Debug FastAPI Backend",
+        "type": "python",
+        "request": "launch",
+        "module": "uvicorn",
+        "args": ["main:app", "--reload", "--port", "8000"],
+        "cwd": "${workspaceFolder}/backend",
+        "env": {
+          "GROQ_API_KEY": "${env:GROQ_API_KEY}"
+        }
+      }
+    ]
+  }
+}

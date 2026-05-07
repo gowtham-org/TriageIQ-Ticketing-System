@@ -1,0 +1,128 @@
+# ============================================================================
+# CREDENTIALS - NEVER COMMIT THESE
+# ============================================================================
+.env
+*.env
+!.env.example
+
+# ============================================================================
+# PYTHON
+# ============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environments
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# ============================================================================
+# JUPYTER NOTEBOOKS
+# ============================================================================
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+
+# ============================================================================
+# DATA FILES (too large for git)
+# ============================================================================
+*.csv
+data/*.csv
+data/jira_issues.csv
+data/train_data.csv
+data/chroma_data.csv
+data/inbox_data.csv
+data/triage_cache.json
+data/approved_tickets.json
+data/rejected_tickets.json
+
+# ChromaDB vector store
+chroma_store/
+*.sqlite3
+
+# ============================================================================
+# TRAINED MODELS (too large for git - retrain locally)
+# ============================================================================
+models/saved/
+models/saved/classifier/*
+models/saved/priority/*
+*.pkl
+*.safetensors
+*.bin
+*.h5
+*.pth
+*.ckpt
+
+# ============================================================================
+# IDE & EDITORS
+# ============================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+
+# ============================================================================
+# OS FILES
+# ============================================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# ============================================================================
+# LOGS
+# ============================================================================
+*.log
+logs/
+*.out
+
+# ============================================================================
+# DOCKER & KUBERNETES (optional - keeping these for reference)
+# ============================================================================
+# Uncomment if you don't want to commit Docker/K8s files
+# Dockerfile
+# docker-compose.yml
+# k8s/
+
+# ============================================================================
+# MISC
+# ============================================================================
+.pytest_cache/
+.coverage
+htmlcov/
+*.bak
+*.tmp
+
+# Double-check these are ignored
+.env
+.env.local
+.env.template
+*.env
+!.env.example

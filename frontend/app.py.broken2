@@ -1,0 +1,515 @@
+"""
+STREAMLIT DASHBOARD — app.py
+=============================
+What this does:
+- This is what the human support agent sees
+- 3 pages via sidebar navigation:
+    1. Inbox  — list of pre-triaged tickets with priority/type/SLA badges
+    2. Detail — click any ticket to see full AI analysis + approve/reject
+    3. Analytics — charts showing distribution of ticket types, priorities
+
+Everything flows through the FastAPI backend — Streamlit itself
+does NO model inference. It just calls API endpoints and displays results.
+
+Design mirrors your slides:
+- Inbox view: type, priority, SLA risk per ticket row
+- Detail view: summary, key details, similar tickets, suggested response
+- Human-in-loop: Approve / Reject / Edit buttons
+"""
+
+import streamlit as st
+import requests
+import json
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+from datetime import datetime
+
+# ── Config ─────────────────────────────────────────────────────────────────────
+import os
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000")
+
+st.set_page_config(
+    page_title="SupportIQ Dashboard",
+    page_icon="🎯",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# ── Styling ────────────────────────────────────────────────────────────────────
+st.markdown("""
+<style>
+    .metric-card {
+        background: #1e1e2e;
+        padding: 1rem;
+        border-radius: 8px;
+        border-left: 4px solid #7c3aed;
+        margin-bottom: 0.5rem;
+    }
+    .priority-P1 { color: #ef4444; font-weight: bold; }
+    .priority-P2 { color: #f97316; font-weight: bold; }
+    .priority-P3 { color: #eab308; font-weight: bold; }
+    .priority-P4 { color: #22c55e; font-weight: bold; }
+    .priority-P5 { color: #6b7280; font-weight: bold; }
+    .badge {
+        display: inline-block;
+        padding: 2px 10px;
+        border-radius: 12px;
+        font-size: 0.8rem;
+        font-weight: 600;
+    }
+    .ticket-row {
+        padding: 0.8rem;
+        border: 1px solid #374151;
+        border-radius: 8px;
+        margin-bottom: 0.5rem;
+        cursor: pointer;
+    }
+    .stButton > button {
+        border-radius: 6px;
+        font-weight: 600;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+def priority_color(p: str) -> str:
+    return {"P1": "🔴", "P2": "🟠", "P3": "🟡", "P4": "🟢", "P5": "⚪"}.get(p, "⚪")
+
+def sla_color(risk: str) -> str:
+    return {"High": "🔴", "Medium": "🟡", "Low": "🟢"}.get(risk, "⚪")
+
+def type_emoji(t: str) -> str:
+    return {"Bug": "🐛", "Feature": "✨", "Task": "📋", "Incident": "🚨"}.get(t, "📌")
+
+def call_api(method: str, endpoint: str, data: dict = None) -> dict:
+    url = f"{BACKEND_URL}{endpoint}"
+    try:
+        if method == "GET":
+            r = requests.get(url, params=data, timeout=120)
+        else:
+            r = requests.post(url, json=data, timeout=120)
+        r.raise_for_status()
+        return r.json()
+    except requests.exceptions.ConnectionError:
+        st.error(f"Cannot connect to backend at {BACKEND_URL}. Is it running?")
+        return {}
+    except Exception as e:
+        st.error(f"API error: {e}")
+        return {}
+
+
+
+def render_detail_view(ticket: dict):
+    """
+    Renders the full AI triage analysis for one ticket.
+    Matches the 'detail view' spec from your slides:
+    - Summary, Key Details, Similar Tickets, Suggested Response
+    - Approve / Reject / Edit buttons
+    """
+    st.divider()
+    st.subheader(f"🔍 Ticket Analysis: {ticket.get('title', 'Unknown')[:80]}")
+
+    # ── Top metrics ───────────────────────────────────────────────────────────
+    m1, m2, m3, m4 = st.columns(4)
+    p = ticket.get("priority", "?")
+    t = ticket.get("issue_type", "?")
+    sla = ticket.get("sla_risk", "?")
+    breach_pct = ticket.get("sla_breach_probability", 0)
+
+    m1.metric("Issue Type", f"{type_emoji(t)} {t}", help="Predicted by BERT classifier")
+    m2.metric("Priority", f"{priority_color(p)} {p}", help="Predicted by XGBoost")
+    m3.metric("SLA Risk", f"{sla_color(sla)} {sla}", help="Based on XGBoost breach probability")
+    m4.metric("Breach Probability", f"{breach_pct:.0%}", help="Probability this ticket will breach SLA")
+
+    st.divider()
+
+    left_col, right_col = st.columns([1.2, 1])
+
+    with left_col:
+        # ── LLM Summary ───────────────────────────────────────────────────────
+        st.markdown("### 📝 AI Summary")
+        st.info(ticket.get("summary", "No summary generated."))
+
+        # ── Root cause ────────────────────────────────────────────────────────
+        st.markdown("### 🔎 Root Cause Hypothesis")
+        st.warning(ticket.get("root_cause_hypothesis", "Not determined."))
+
+        # ── Key Details ───────────────────────────────────────────────────────
+        st.markdown("### 📋 Key Details")
+        kd = ticket.get("key_details", {})
+        if kd:
+            for key, val in kd.items():
+                label = key.replace("_", " ").title()
+                st.markdown(f"**{label}:** {val}")
+
+        # ── Entities ──────────────────────────────────────────────────────────
+        entities = ticket.get("entities", {})
+        if entities:
+            st.markdown("### 🏷️ Extracted Entities")
+            for entity_type, values in entities.items():
+                st.markdown(f"**{entity_type.title()}:** `{'`, `'.join(values)}`")
+
+        # ── Confidence breakdown ──────────────────────────────────────────────
+        with st.expander("📊 Model Confidence Breakdown"):
+            breakdown = ticket.get("issue_type_breakdown", {})
+            if breakdown:
+                conf_df = pd.DataFrame(
+                    list(breakdown.items()), columns=["Issue Type", "Confidence"]
+                ).sort_values("Confidence", ascending=False)
+                fig = px.bar(
+                    conf_df, x="Confidence", y="Issue Type", orientation="h",
+                    color="Confidence", color_continuous_scale="Blues",
+                    title="BERT Classification Confidence"
+                )
+                fig.update_layout(height=250, showlegend=False)
+                st.plotly_chart(fig, use_container_width=True)
+
+            conf_label = ticket.get("issue_type_confidence", 0)
+            st.metric("Classifier Confidence", f"{conf_label:.0%}")
+
+    with right_col:
+        # ── Clarifying Questions ──────────────────────────────────────────────
+        st.markdown("### ❓ Clarifying Questions")
+        questions = ticket.get("clarifying_questions", [])
+        if questions:
+            for q in questions:
+                st.markdown(f"• {q}")
+        else:
+            st.caption("No clarifying questions generated.")
+
+        # ── Similar Past Tickets ──────────────────────────────────────────────
+        st.markdown("### 🔗 Similar Past Tickets (from ChromaDB)")
+        similar = ticket.get("similar_tickets", [])
+        if similar:
+            for i, sim in enumerate(similar, 1):
+                with st.expander(f"Past Ticket {i} — {sim.get('project_name', 'Unknown')} | {sim.get('priority', '')}"):
+                    st.markdown(f"**Type:** {sim.get('issue_type', 'Unknown')}")
+                    st.markdown(f"**Description:**\n{sim.get('text', '')[:400]}")
+                    res = sim.get('resolution', '')
+                    if res and res != "nan":
+                        st.success(f"**Resolution:** {res[:300]}")
+        else:
+            st.caption("No similar tickets found.")
+
+        # ── Suggested Response ────────────────────────────────────────────────
+        st.markdown("### 💬 Suggested Response")
+        suggested = ticket.get("suggested_response", "")
+        edited_response = st.text_area(
+            "Edit before approving:",
+            value=suggested,
+            height=180,
+            key=f"response_edit_{ticket.get('ticket_id', 'x')}",
+        )
+
+    st.divider()
+
+    # ── Original Description ──────────────────────────────────────────────────
+    with st.expander("📄 Original Ticket Description"):
+        st.text(ticket.get("description", "No description.")[:2000])
+
+    st.divider()
+
+    # ── Human-in-Loop Actions ─────────────────────────────────────────────────
+    st.markdown("### ✅ Human Review Actions")
+    st.caption("Review the AI triage above. Approve to confirm or Reject to discard.")
+
+    ac1, ac2, ac3 = st.columns(3)
+
+    with ac1:
+        if st.button("✅ Approve Ticket", type="primary", use_container_width=True):
+            ticket["suggested_response"] = edited_response  # save edited response
+            result = call_api("POST", "/approve", {
+                "ticket_id": ticket.get("ticket_id", "unknown"),
+                "triage_result": ticket,
+                "reviewer_note": f"Approved via dashboard at {datetime.utcnow().isoformat()}",
+            })
+            if result.get("status") == "approved":
+                st.success("✓ Ticket approved!")
+                st.balloons()
+                
+                # Check if Jira ticket was created
+                jira_info = result.get("jira", {})
+                if jira_info.get("success"):
+                    st.success(f"🎫 Jira ticket created: **{jira_info['jira_key']}**")
+                    st.markdown(f"[Open in Jira →]({jira_info['jira_url']})")
+                elif jira_info.get("error"):
+                    st.warning(f"⚠️ Jira creation failed: {jira_info['error']}")
+                    st.caption("Ticket is still approved locally. Check Jira credentials in backend.")
+                else:
+                    st.info("ℹ️ Jira integration not configured. Set JIRA_* env vars in backend.")
+            st.session_state.selected_ticket = None
+
+    with ac2:
+        reject_reason = st.text_input("Rejection reason:", key="reject_reason")
+        if st.button("❌ Reject Ticket", type="secondary", use_container_width=True):
+            result = call_api("POST", "/reject", {
+                "ticket_id": ticket.get("ticket_id", "unknown"),
+                "reason": reject_reason,
+            })
+            if result.get("status") == "rejected":
+                st.warning("Ticket rejected.")
+            st.session_state.selected_ticket = None
+
+    with ac3:
+        if st.button("↩ Back to Inbox", use_container_width=True):
+            st.session_state.selected_ticket = None
+            st.rerun()
+
+
+# ── Session state init ─────────────────────────────────────────────────────────
+if "selected_ticket" not in st.session_state:
+    st.session_state.selected_ticket = None
+if "inbox_tickets" not in st.session_state:
+    st.session_state.inbox_tickets = None
+if "page" not in st.session_state:
+    st.session_state.page = "inbox"
+
+
+# ── Sidebar navigation ─────────────────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("## 🎯 SupportIQ")
+    st.markdown("*AI-Powered Ticket Triage*")
+    st.divider()
+
+    page = st.radio(
+        "Navigation",
+        ["📥 Inbox", "🔍 Triage a Ticket", "📊 Analytics"],
+        index=0,
+    )
+    st.divider()
+
+    # Backend health check
+    health = call_api("GET", "/health")
+    if health.get("status") == "ok":
+        st.success("Backend: Online ✓")
+    else:
+        st.error("Backend: Offline ✗")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PAGE 1 — INBOX
+# ══════════════════════════════════════════════════════════════════════════════
+if page == "📥 Inbox":
+
+    st.title("📥 Support Ticket Inbox")
+    st.markdown("Pre-triaged tickets waiting for human review and approval.")
+    st.divider()
+
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        st.markdown("#### Incoming Tickets")
+    with col2:
+        if st.button("🔄 Refresh Inbox"):
+            # Clear cache so backend re-triages
+            call_api("DELETE", "/inbox/cache")
+            st.session_state.inbox_tickets = None
+            st.rerun()
+
+    # Load inbox tickets (cached in session)
+    if st.session_state.inbox_tickets is None:
+        with st.spinner("Loading and triaging tickets... this may take a minute on first load."):
+            result = call_api("GET", "/inbox", {"limit": 50})
+            if result:
+                st.session_state.inbox_tickets = result.get("tickets", [])
+
+    tickets = st.session_state.inbox_tickets or []
+
+    if not tickets:
+        st.info("No tickets loaded yet. Make sure the backend is running and inbox_data.csv exists.")
+    else:
+        # ── Summary metrics ───────────────────────────────────────────────────
+        total = len(tickets)
+        p1_p2 = sum(1 for t in tickets if t.get("priority") in ["P1", "P2"])
+        high_sla = sum(1 for t in tickets if t.get("sla_risk") == "High")
+        bugs = sum(1 for t in tickets if t.get("issue_type") == "Bug")
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Tickets", total)
+        m2.metric("P1/P2 Critical", p1_p2, delta=f"{p1_p2/total:.0%} of inbox", delta_color="inverse")
+        m3.metric("High SLA Risk", high_sla)
+        m4.metric("Bug Reports", bugs)
+
+        st.divider()
+
+        # ── Filters ───────────────────────────────────────────────────────────
+        fc1, fc2, fc3 = st.columns(3)
+        with fc1:
+            filter_priority = st.multiselect("Filter by Priority", ["P1","P2","P3","P4","P5"], default=[])
+        with fc2:
+            filter_type = st.multiselect("Filter by Type", ["Bug","Feature","Task","Incident"], default=[])
+        with fc3:
+            filter_sla = st.multiselect("Filter by SLA Risk", ["High","Medium","Low"], default=[])
+
+        # Apply filters
+        filtered = tickets
+        if filter_priority:
+            filtered = [t for t in filtered if t.get("priority") in filter_priority]
+        if filter_type:
+            filtered = [t for t in filtered if t.get("issue_type") in filter_type]
+        if filter_sla:
+            filtered = [t for t in filtered if t.get("sla_risk") in filter_sla]
+
+        st.markdown(f"Showing **{len(filtered)}** of {total} tickets")
+        st.divider()
+
+        # ── Ticket rows ───────────────────────────────────────────────────────
+        for i, ticket in enumerate(filtered):
+            with st.container():
+                c1, c2, c3, c4, c5 = st.columns([3, 1, 1, 1, 1])
+
+                with c1:
+                    title_display = ticket.get("title", "Unknown")[:70]
+                    st.markdown(f"**{title_display}**")
+                    project = ticket.get("project_name", "")
+                    if project and project != "nan":
+                        st.caption(f"📁 {project}")
+
+                with c2:
+                    p = ticket.get("priority", "?")
+                    st.markdown(f"{priority_color(p)} **{p}**")
+
+                with c3:
+                    t = ticket.get("issue_type", "?")
+                    st.markdown(f"{type_emoji(t)} {t}")
+
+                with c4:
+                    sla = ticket.get("sla_risk", "?")
+                    st.markdown(f"{sla_color(sla)} {sla} SLA")
+
+                with c5:
+                    if st.button("View →", key=f"view_{i}_{ticket.get('ticket_id',i)}"):
+                        st.session_state.selected_ticket = ticket
+                        st.rerun()
+
+                st.markdown("---")
+
+
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# DETAIL VIEW (shown when ticket selected from inbox)
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Show detail view for selected ticket (appears below inbox or in triage tab)
+
+    # ── Show detail view if ticket selected ────────────────────────────────
+    if st.session_state.selected_ticket:
+        render_detail_view(st.session_state.selected_ticket)
+
+# ── Show selected ticket detail view ──────────────────────────────────────────
+if st.session_state.selected_ticket and page == "📥 Inbox":
+    render_detail_view(st.session_state.selected_ticket)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PAGE 2 — TRIAGE A NEW TICKET
+# ══════════════════════════════════════════════════════════════════════════════
+elif page == "🔍 Triage a Ticket":
+    st.title("🔍 Triage a New Ticket")
+    st.markdown("Manually enter a support ticket to run the full AI triage pipeline.")
+    st.divider()
+
+    with st.form("triage_form"):
+        ticket_title = st.text_input(
+            "Ticket Title / Summary",
+            placeholder="e.g. NullPointerException in login service after v2.3 deploy"
+        )
+        ticket_desc = st.text_area(
+            "Ticket Description",
+            placeholder="Describe the issue in detail — error messages, steps to reproduce, environment...",
+            height=200,
+        )
+        submitted = st.form_submit_button("🚀 Run AI Triage", type="primary", use_container_width=True)
+
+    if submitted:
+        if not ticket_title or not ticket_desc:
+            st.error("Please enter both title and description.")
+        else:
+            with st.spinner("Running AI pipeline: BERT → XGBoost → ChromaDB → LLaMA..."):
+                result = call_api("POST", "/triage", {
+                    "title": ticket_title,
+                    "description": ticket_desc,
+                })
+            if result:
+                st.session_state.selected_ticket = result
+                st.success("Triage complete!")
+                render_detail_view(result)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PAGE 3 — ANALYTICS
+# ══════════════════════════════════════════════════════════════════════════════
+elif page == "📊 Analytics":
+    st.title("📊 Triage Analytics")
+    st.markdown("Overview of all triaged tickets in the system.")
+    st.divider()
+
+    stats = call_api("GET", "/stats")
+
+    if "error" in stats:
+        st.warning("No data yet. Load the inbox first.")
+    else:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Total Triaged", stats.get("total_triaged", 0))
+        m2.metric("Approved by Human", stats.get("total_approved", 0))
+        m3.metric("Rejected", stats.get("total_rejected", 0))
+
+        st.divider()
+
+        c1, c2, c3 = st.columns(3)
+
+        with c1:
+            prio_data = stats.get("priority_distribution", {})
+            if prio_data:
+                fig = px.pie(
+                    values=list(prio_data.values()),
+                    names=list(prio_data.keys()),
+                    title="Priority Distribution",
+                    color_discrete_map={"P1":"#ef4444","P2":"#f97316","P3":"#eab308","P4":"#22c55e","P5":"#6b7280"},
+                )
+                st.plotly_chart(fig, use_container_width=True)
+
+        with c2:
+            type_data = stats.get("type_distribution", {})
+            if type_data:
+                fig = px.bar(
+                    x=list(type_data.keys()),
+                    y=list(type_data.values()),
+                    title="Issue Type Distribution",
+                    color=list(type_data.keys()),
+                    labels={"x": "Issue Type", "y": "Count"},
+                )
+                st.plotly_chart(fig, use_container_width=True)
+
+        with c3:
+            sla_data = stats.get("sla_risk_distribution", {})
+            if sla_data:
+                fig = px.pie(
+                    values=list(sla_data.values()),
+                    names=list(sla_data.keys()),
+                    title="SLA Risk Distribution",
+                    color_discrete_map={"High":"#ef4444","Medium":"#eab308","Low":"#22c55e"},
+                )
+                st.plotly_chart(fig, use_container_width=True)
+
+        # Approved tickets table
+        approved_resp = call_api("GET", "/approved", {"limit": 20})
+        approved_list = approved_resp.get("tickets", [])
+        if approved_list:
+            st.divider()
+            st.markdown("### ✅ Recently Approved Tickets")
+            rows = []
+            for t in approved_list:
+                tr = t.get("triage_result", {})
+                rows.append({
+                    "Ticket ID": t.get("ticket_id", ""),
+                    "Approved At": t.get("approved_at", ""),
+                    "Priority": tr.get("priority", ""),
+                    "Type": tr.get("issue_type", ""),
+                    "SLA Risk": tr.get("sla_risk", ""),
+                    "Note": t.get("reviewer_note", ""),
+                })
+            st.dataframe(pd.DataFrame(rows), use_container_width=True)
