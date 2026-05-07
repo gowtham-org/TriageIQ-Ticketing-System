@@ -1,0 +1,33 @@
+{
+  "title": "fbd",
+  "description": "dwfevsf ",
+  "issue_type": "Bug",
+  "issue_type_confidence": 0.9948758482933044,
+  "issue_type_breakdown": {
+    "Bug": 0.9948758482933044,
+    "Feature": 0.0019429204985499382,
+    "Task": 0.0021852999925613403,
+    "Incident": 0.0009959593880921602
+  },
+  "priority": "P5",
+  "sla_breach_probability": 0.475,
+  "sla_risk": "Medium",
+  "entities": {},
+  "similar_tickets": [],
+  "summary": "Ticket about: fbd. Please review description manually.",
+  "root_cause_hypothesis": "Unable to determine — LLM unavailable.",
+  "key_details": {
+    "affected_component": "Unknown",
+    "impact_scope": "Unknown",
+    "urgency_reason": "Priority P5, SLA Risk: Medium"
+  },
+  "clarifying_questions": [
+    "Can you provide steps to reproduce?",
+    "What environment is affected?"
+  ],
+  "suggested_response": "Thank you for submitting this ticket. We have classified it as Bug with P5 priority. Our team will review and respond shortly.",
+  "ticket_id": "44d63147-e6cc-4173-8a63-4be02d8fa3b9",
+  "created": "2026-05-07T19:30:37.562315",
+  "project_name": "Manual Entry",
+  "original_priority": ""
+}

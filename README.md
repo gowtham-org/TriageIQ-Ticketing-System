@@ -27,6 +27,8 @@
 
 *Automatically created Jira ticket with AI-generated summary, root cause, and key details*
 
+### Demo-Video
+![TriageIQ Demo](Screenshots/TriageIQ-Demo.mp4)
 ---
 
 ## 🎯 What It Does
