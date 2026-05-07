@@ -18,12 +18,12 @@
 ## 📸 Screenshots
 
 ### Dashboard - Inbox View
-![Dashboard Inbox](https://raw.githubusercontent.com/gowtham-org/TraigeIQ-Ticketing-System/master/docs/images/dashboard.png)
+![Dashboard Inbox](Screenshots/dashboard.png)
 
 *AI-powered inbox showing 50 pre-triaged tickets with priority, type, and SLA risk indicators*
 
 ### Jira Integration
-![Jira Ticket](https://raw.githubusercontent.com/gowtham-org/TraigeIQ-Ticketing-System/master/docs/images/jira-ticket.png)
+![Jira Ticket](Screenshots/jira-ticket.png)
 
 *Automatically created Jira ticket with AI-generated summary, root cause, and key details*
 
