@@ -29,9 +29,15 @@ from pathlib import Path
 
 import requests
 import pandas as pd
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+
+# Load env vars regardless of which directory uvicorn is launched from.
+# backend/.env takes precedence; the project-root .env fills in anything missing.
+load_dotenv(Path(__file__).resolve().parent / ".env")
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 # This import loads all models at startup
 from pipeline import pipeline
@@ -81,12 +87,13 @@ def create_jira_ticket(triage_result: dict) -> dict:
         "P5": "Lowest"
     }
     
-    # Map issue type
+    # Map issue type to the issue types that actually exist in the TRIAG
+    # Jira Service Management project (Task, Incident, Service Request, Support, Epic, Subtask)
     issue_type_map = {
-        "Bug": "Bug",
-        "Feature": "Story",  # or "New Feature" depending on your Jira
+        "Bug": "Support",
+        "Feature": "Service Request",
         "Task": "Task",
-        "Incident": "Bug"  # treat incidents as bugs
+        "Incident": "Incident"
     }
     
     # Build description with AI insights
@@ -220,7 +227,7 @@ def health():
             "bert_classifier": "loaded" if pipeline.clf_model else "fallback",
             "xgboost": "loaded" if pipeline.priority_model else "fallback",
             "chromadb": f"loaded ({pipeline.chroma_collection.count():,} vectors)" if pipeline.chroma_collection else "not ready",
-            "llm": "groq/llama-3.3-70b" if pipeline.groq_client else "missing API key",
+            "llm": "groq/openai-gpt-oss-120b" if pipeline.groq_client else "missing API key",
         }
     }
 
